@@ -1,0 +1,166 @@
+================================================================================
+
+TARA Tool – Technische Referenz (Aktualisiert & Erweitert)
+================================================================================
+
+1. TECHNOLOGIE-STACK
+Laufzeit / Framework: Node.js, Next.js 16.x (App Router)
+
+UI: React 19, TypeScript
+
+Styling: Tailwind CSS 4
+
+Datenbank: SQLite (Datei tara.db im Arbeitsverzeichnis der App)
+
+DB-Zugriff: better-sqlite3 (synchron, serverseitig)
+
+Authentifizierung: next-auth v4 (Credentials Provider, JWT-Session), bcryptjs
+
+Excel-Export: SheetJS (xlsx)
+
+PDF-Export: pdfmake (serverseitige PDF-Generierung für Audit-Reports) [Neu]
+
+Tabellen (UI): @tanstack/react-table
+
+Icons: lucide-react
+
+2. DEPLOYMENT / LAUFMODELL
+Lokal / Entwicklung:
+cd tara-tool
+npm install
+npm run dev
+→ typisch http://localhost:3000 (Next.js-Standard)
+
+Produktion (Build):
+npm run build
+npm start
+
+Deployment-Optionen & Persistenz:
+
+Die App ist eine monolithische Webanwendung: Der Browser spricht HTTP mit dem Next-Server.
+
+Datenbankpfad: process.cwd()/tara.db. Wichtig: Beim Deployment (VPS, Docker-Container) muss zwingend ein beschreibbares Volume (Persistenz) für tara.db gemountet werden, um Datenverlust zu vermeiden.
+
+3. KOMPONENTEN UND VERANTWORTLICHKEITEN (WIZARD-WORKFLOW)
+Die Benutzeroberflche folgt einem strikten Wizard-Konzept (Stepper-Navigation), um Komplexität zu reduzieren.
+
+app/
+page.tsx Dashboard: Projektliste, Navigation zu /tara
+layout.tsx Root-Layout, Metadaten
+tara/page.tsx 6-Schritt-Wizard (Projekt → Assets → Threats → Attack Path → Risk Assessment → Export)
+definitions/page.tsx Hilfsseite Definitionen (ISO-Begriffe)
+api/*/route.ts REST-artige Endpunkte (SQLite)
+
+components/
+AppNav.tsx Navigation & Authentifizierungs-Status
+AssetTable.tsx Schritt 2: Assets (Tabelle, Validierung CyS="No" erfordert Justification)
+ThreatIdentificationStep.tsx Schritt 3: Impacts (SFOP) + Threats (STRIDE)
+AttackPathStep.tsx Schritt 4: Attack Paths anlegen
+AttackSliders.tsx Eingabe der 5 Feasibility-Parameter (UI)
+RiskAssessmentStep.tsx Schritt 5: Matrix, Risk Treatment (Reduce, Retain...), Goals & Claims
+ExportStep.tsx Schritt 6: Vorschau (JSON) + Excel-Download + PDF Audit-Report [Erweitert]
+
+lib/
+db.ts SQLite-Schema, getDb()
+risk.ts ISO-Matrix, Feasibility-Score (0-25), Risk Value (1-5), CAL
+riskCalculator.ts Hilfen für Step 5 / Report (Impact-Labels)
+taraReportData.ts Join-Logik für Export-Zeilen (Traceability-Nachweis)
+pdfGenerator.ts Logik für die Generierung des ISO-konformen PDF-Reports [Neu]
+constants/ STRIDE, SFOP, Kataloge, Tooltips
+
+4. SQLITE-TABELLEN (ENTITIES)
+4.1 projects
+id, name, description, created_at, item_boundary_description, operational_environment_assumptions
+
+4.2 assets
+id, project_id, asset_id, asset_name, created_at, allocation_to_module, description_of_interaction, damage_description, damage_scenario, justification, confidentiality_justification, integrity_justification, availability_justification, authenticity_justification
+
+4.3 threats
+id, project_id, threat_scenario_id, asset_id, stride_type, damage_scenario, created_at
+
+4.4 asset_property_impacts
+id, project_id, asset_id, property (Confidentiality|Integrity|Availability|Authenticity), damage_scenario, safety_impact, financial_impact, operational_impact, privacy_impact, created_at (UNIQUE: project_id, asset_id, property)
+
+4.5 attack_paths
+id, project_id, attack_path_id, threat_scenario_id, asset_id, description,
+elapsed_time, specialist_expertise, knowledge_item, window_opportunity, equipment, multi_expert, created_at,
+risk_treatment_decision, cybersecurity_goal, cybersecurity_claim,
+residual_elapsed_time, residual_specialist_expertise, residual_knowledge_item, residual_window_opportunity, residual_equipment
+
+4.6 users (Authentifizierung)
+id, email (UNIQUE), password_hash (bcrypt), is_admin, created_at
+
+5. IMPACT & ATTACK FEASIBILITY – BERECHNUNG & SPEICHERUNG
+Attack Feasibility (ISO 21434 Annex G/H):
+
+Gespeichert als numerische Einzelparameter in attack_paths.
+
+Der Feasibility-Score wird zur Laufzeit aus der Summe berechnet (lib/risk.ts). Gesamtscore wird nicht als DB-Spalte abgelegt.
+
+Abgeleitetes Rating: Very Low / Low / Medium / High.
+
+Impact (SFOP):
+
+Bewertet nach Safety, Financial, Operational, Privacy. Der höchste Einzelwert (Max-Impact) fungiert als maßgeblicher Impact-Faktor für die Matrix.
+
+Risk Value & CAL:
+
+Werden durch das Kreuzen von Max-Impact und Feasibility-Rating in der RiskMatrix.tsx abgeleitet (Werte 1-5).
+
+6. VALIDIERUNGEN PRO SCHRITT (WIZARD)
+Schritt 1 (Projekt): Projektname ist Pflicht.
+
+Schritt 2 (Assets): asset_name Pflicht. Bei CyS = "No" ist justification zwingend (gemäß ISO 21434).
+
+Schritt 3 (Threats): threat_scenario_id, asset_id, stride_type Pflicht.
+
+Schritt 4 (Attack Paths): Clamp (Begrenzung) der 5 Parameter auf erlaubte ISO-Stufen.
+
+Schritt 5 (Risk Assessment): [Erweitert] Bei Treatment = "Reduce" ist das Feld cybersecurity_goal Pflicht. Bei Treatment = "Retain" ist das Feld cybersecurity_claim zwingend erforderlich. Validierung in UI und API (PUT /api/attack-path).
+
+Schritt 6 (Export): Serverseitige Generierung, keine UI-Eingabevalidierung nötig.
+
+7. HAUPT-ENDPUNKTE (API ROUTES)
+GET/POST /api/projects (Liste, anlegen)
+PUT/DELETE /api/projects (aktualisieren, löschen mit Cascade)
+GET/POST/DELETE /api/assets (?project_id= / anlegen / löschen)
+GET/POST /api/threats
+GET/POST /api/asset-property-impacts
+GET/POST/PUT /api/attack-path (inkl. Risk Treatment, Goals, Claims)
+POST /api/risk-calculate (Risk Value + CAL)
+
+Export-Endpunkte:
+GET /api/export/tara-data (JSON für Vorschau im Frontend)
+GET /api/export/excel (.xlsx Download mit SheetJS)
+GET /api/export/pdf (Neu) Generiert einen Audit-Report (Clause 15) per pdfmake
+
+GET/POST /api/auth/[...nextauth] (NextAuth Login/Logout)
+
+8. EXPORT-INHALTE & AUDIT-REPORT (ISO 21434)
+Der PDF-Export (/api/export/pdf) und Excel-Export (/api/export/excel) strukturieren die Daten in einer Traceability-Matrix ("Work Products" nach ISO 21434 Clause 15), die der Auditor validieren kann.
+
+Inhalt "TARA Report" (Spalten):
+
+Asset-Ebene: Asset ID, Asset Name, Allocation, Description of interaction
+
+Bedrohungs-Ebene: Threat Scenario ID, STRIDE-Type, Damage Scenario
+
+Impact & Feasibility: SFOP Ratings, Feasibility Parameter, berechneter Feasibility Score
+
+Risk Determination: Risk Value (1-5), CAL
+
+Risk Treatment (Handover): Risk Treatment Decision (Reduce, Retain, Avoid, Share)
+
+Ziele & Begründungen: Cybersecurity Goal (CG), Cybersecurity Claim (CC)
+
+Restrisiko: Residual Feasibility, Residual Risk Value
+
+Zusätzlich generiert der PDF/Excel Export isolierte Listen am Ende des Dokuments:
+
+Liste aller Cybersecurity Goals (Zur Überführung ins Requirements-Engineering, z.B. Polarion/Jira)
+
+Liste aller Cybersecurity Claims (Als Nachweis für akzeptierte Risiken)
+
+================================================================================
+Ende der Referenz
+================================================================================
